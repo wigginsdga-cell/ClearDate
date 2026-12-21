@@ -151,3 +151,112 @@ li{margin:8px 0;overflow-wrap:anywhere}
 <input inputmode="decimal" placeholder="0.00" maxlength="12">
 <button title="Remove entry">×</button>
 </div></template>
+<script>
+const el = id => document.getElementById(id);
+const dollars = n => (n/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
+const fields = ['day','label','kind','amount'];
+const ledger = el('ledger');
+function read() {
+  const rows = Array.from(ledger.children, group =>
+    Object.fromEntries(fields.map((k,i) => [k, group.children[i].value])));
+  return {opening:el('opening').value, rows, delay:+el('delay').value};
+}
+function append(row) {
+  const group = el('row').content.firstElementChild.cloneNode(true);
+  fields.forEach((key,i) => group.children[i].value = row[key]);
+  group.lastElementChild.onclick = () => { group.remove(); render(); };
+  ledger.append(group);
+}
+function plot(values) {
+  const top = Math.max(0,...values), bottom = Math.min(0,...values);
+  const y = n => 140 - 130 * (n - bottom) / (top - bottom || 1);
+  const step = 620 / Math.max(1,values.length - 1);
+  const path = values.map((n,i) => (i ? 'H' + i*step + 'V' : 'M0 ') + y(n)).join('') + 'H620';
+  const index = values.indexOf(Math.min(...values));
+  const color = bottom < 0 ? '#b93324' : '#146850';
+  // All SVG coordinates come from validated numeric values, never user text.
+  el('chart').innerHTML = `
+    <path d="${path}V${y(0)}H0Z" fill="${color}" opacity=".10"/>
+    <path d="M0 ${y(0)}H620" stroke="#849a88" stroke-dasharray="6 5"/>
+    <path d="${path}" stroke="${color}" stroke-width="3" stroke-linejoin="round" fill="none"/>
+    <circle cx="${step*index}" cy="${y(values[index])}" r="6" fill="${color}"/>`;
+}
+function show(id,value) { el(id).textContent = value; }
+function render() {
+  const {opening,rows,delay} = read();
+  show('days', delay + (delay === 1 ? ' day' : ' days'));
+  Array.from(ledger.children).forEach((group,i) => {
+    group.children[2].dataset.type = rows[i].kind;
+    [...fields,'remove'].forEach((k,j) => group.children[j].setAttribute('aria-label',k+' row '+(i+1)));
+  });
+  el('add').disabled = rows.length >= 250;
+  for (const key of ['error','reason','held','steps','chart']) show(key,'');
+  try {
+    const f = forecast(opening,rows,delay);
+    show('low',dollars(f.low));
+    el('low').style.color = f.first ? 'var(--warn)' : 'var(--a)';
+    show('end',dollars(f.end));
+    show('excluded',dollars(f.held+f.possible));
+    show('held',dollars(f.held)+' restricted and '+dollars(f.possible)+' possible are left out of spendable cash.');
+    show('verdict',f.first ? dollars(-f.low)+' short at worst' : 'No gap projected');
+    show('reason',f.first ? 'First below zero: '+f.first+'. The ending balance alone can hide this gap.'
+      : 'Lowest cushion: '+dollars(f.low)+'. Only the events listed here are modeled.');
+    plot([cents(opening),...f.points.map(p => p.balance)]);
+    for (const p of f.points) {
+      const li = document.createElement('li');
+      li.textContent = p.date+' · '+p.label+' · '+dollars(p.change)+' → '+dollars(p.balance);
+      el('steps').append(li);
+    }
+    return true;
+  } catch (e) {
+    for (const key of ['low','end','excluded']) show(key,'—');
+    show('verdict','Check your entries');
+    show('error',e.message);
+    return false;
+  }
+}
+function replace({opening,rows,delay},ask=true) {
+  forecast(opening,rows,delay);
+  check(rows.every(r => r.label.length <= 80 && r.amount.length <= 12), 'Plan fields are too long.');
+  if (ask && !confirm('Replace the current plan? Unsaved edits will be lost.')) return;
+  ledger.replaceChildren();
+  el('opening').value = opening;
+  el('delay').value = delay;
+  rows.forEach(append);
+  render();
+}
+el('add').onclick = () => {
+  append({day:'',label:'',kind:'Bill',amount:''});
+  render();
+  ledger.lastChild.children[0].focus();
+};
+document.addEventListener('input',e => { if (e.target !== el('file')) render(); });
+el('save').onclick = () => {
+  if (!render()) return;
+  const a = document.createElement('a');
+  a.download = 'ClearDate.json';
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(read())], {type:'application/json'}));
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href),1000);
+};
+el('load').onclick = () => el('file').click();
+el('file').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  e.target.value = '';
+  try {
+    check(file.size <= 250000,'File too large.');
+    replace(JSON.parse(await file.text()));
+  } catch { show('error','Cannot open this plan. Choose a valid ClearDate JSON file under 250 KB.'); }
+};
+el('clear').onclick = () => replace({opening:'0',rows:[],delay:0});
+const example = [
+  ['02','Phone','Bill','90'], ['03','Tuition award','Restricted','2400'],
+  ['05','Confirmed transfer','Deposit','1250'], ['08','Housing','Bill','740'],
+  ['13','Writing prize','Possible','1000'], ['17','Groceries','Bill','220'],
+  ['22','Payday','Deposit','650'], ['26','Electricity','Bill','180']
+].map(([day,label,kind,amount]) => ({day:'2027-01-'+day,label,kind,amount}));
+function demo(ask) { replace({opening:'450.00',rows:example,delay:0},ask); }
+el('reset').onclick = () => demo(true);
+demo(false);
+</script></body></html>
