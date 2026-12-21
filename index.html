@@ -58,6 +58,20 @@ function forecast(opening, rows, delay) {
   }
   return {low, first, end, held, possible, points};
 }
+
+// Stress every day in a bounded window. Delaying only positive entries cannot make an earlier gap safer.
+function breakpoint(opening, rows) {
+  if (!rows.some(r => r.kind === 'Deposit')) return 'No dated deposits to delay.';
+  for (let day = 0; day <= 14; day++) {
+    try {
+      if (forecast(opening, rows, day).first) {
+        if (!day) return 'Gap even with on-time deposits.';
+        return 'Gap starts at a delay of ' + day + (day === 1 ? ' day.' : ' days.');
+      }
+    } catch { return 'Delay window exceeds year 9999.'; }
+  }
+  return 'No gap through a 14-day delay.';
+}
 </script>
 <style>
 *{box-sizing:border-box}
@@ -87,6 +101,7 @@ output{float:right;color:#dcf67e}
 #opening,#delay{width:100%;margin:8px 0 18px;accent-color:#dcf67e;font-size:20px}
 #delay{padding:0;cursor:pointer;min-height:26px}
 #verdict{padding-top:14px;border-top:1px solid #577970;font-size:22px;display:block;color:#dcf67e}
+#limit{color:white;font-weight:600}
 .numbers>div{display:grid;gap:4px}
 .numbers b{font:normal clamp(20px,2.4vw,32px) Georgia;letter-spacing:-.7px;overflow-wrap:anywhere}
 svg{width:100%;height:150px;display:block;overflow:visible;margin:13px 0 6px}
@@ -133,11 +148,11 @@ li{margin:8px 0;overflow-wrap:anywhere}
 <label for="opening">Opening cash · USD</label><input id="opening" inputmode="decimal" maxlength="14">
 <label for="delay">Delay every deposit <output id="days"></output></label>
 <input id="delay" type="range" min="0" max="14" value="0">
-<b id="verdict" aria-live="polite"></b><p id="reason"></p>
+<b id="verdict" aria-live="polite"></b><p id="reason"></p><p id="limit"></p>
 </aside></div>
 <p id="error" role="alert"></p>
 <section>
-<div class="bar"><h2>Cash calendar</h2><button id="add">+ Add entry</button></div>
+<div class="bar"><h2>Cash calendar <small id="mode">· Example</small></h2><button id="add">+ Add entry</button></div>
 <p id="held"></p>
 <div class="head"><span>Date</span><span>Description</span><span>Type</span><span>Amount · USD</span></div>
 <div id="ledger"></div>
@@ -190,7 +205,7 @@ function render() {
     [...fields,'remove'].forEach((k,j) => group.children[j].setAttribute('aria-label',k+' row '+(i+1)));
   });
   el('add').disabled = rows.length >= 250;
-  for (const key of ['error','reason','held','steps','chart']) show(key,'');
+  for (const key of ['error','reason','held','steps','chart','limit']) show(key,'');
   try {
     const f = forecast(opening,rows,delay);
     show('low',dollars(f.low));
@@ -199,6 +214,7 @@ function render() {
     show('excluded',dollars(f.held+f.possible));
     show('held',dollars(f.held)+' restricted and '+dollars(f.possible)+' possible are left out of spendable cash.');
     show('verdict',f.first ? dollars(-f.low)+' short at worst' : 'No gap projected');
+    show('limit',breakpoint(opening,rows));
     show('reason',f.first ? 'First below zero: '+f.first+'. The ending balance alone can hide this gap.'
       : 'Lowest cushion: '+dollars(f.low)+'. Only the events listed here are modeled.');
     plot([cents(opening),...f.points.map(p => p.balance)]);
@@ -217,9 +233,11 @@ function render() {
 }
 function replace({opening,rows,delay},ask=true) {
   forecast(opening,rows,delay);
-  check(rows.every(r => r.label.length <= 80 && r.amount.length <= 12), 'Plan fields are too long.');
+  check(rows.every(r => r.label.length <= 80 && r.amount.length <= 12
+    && !/[\r\n]/.test(r.label+r.amount)) && opening.length <= 14 && !/[\r\n]/.test(opening),'Check plan fields.');
   if (ask && !confirm('Replace the current plan? Unsaved edits will be lost.')) return;
   ledger.replaceChildren();
+  show('mode',rows === example ? '· Example' : '');
   el('opening').value = opening;
   el('delay').value = delay;
   rows.forEach(append);
