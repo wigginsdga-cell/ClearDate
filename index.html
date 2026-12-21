@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+ content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
+<title>ClearDate · Cash timing lab</title>
+<script id="core">
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function cents(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  check(/^[+-]?\d{1,9}(\.\d{1,2})?$/.test(raw), 'Use up to 9 digits and 2 decimals. No commas or currency symbols.');
+  const [dollars, fraction = ''] = raw.replace(/^[+-]/, '').split('.');
+  const n = Number(dollars) * 100 + Number(fraction.padEnd(2, '0'));
+  return n && raw.startsWith('-') ? -n : n;
+}
+
+function shift(day, days) {
+  const date = new Date(day + 'T00:00:00Z');
+  check(typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.test(day) && date.getUTCFullYear() >= 1900
+    && date.toISOString().slice(0, 10) === day, 'Use a real date from 1900 to 9999.');
+  date.setUTCDate(date.getUTCDate() + days);
+  check(date.getUTCFullYear() <= 9999, 'Delayed date goes beyond 9999.');
+  return date.toISOString().slice(0, 10);
+}
+
+function forecast(opening, rows, delay) {
+  check(Number.isInteger(delay) && delay >= 0 && delay <= 14, 'Choose a delay of 0–14 days.');
+  check(Array.isArray(rows) && rows.length <= 250, 'Use at most 250 entries.');
+  let end = cents(opening), low = end, held = 0, possible = 0;
+  let first = end < 0 ? 'Opening' : '';
+  const points = [];
+  for (const [i, row] of rows.entries()) {
+    try {
+      const {label, day, kind, amount} = row;
+      check(typeof label === 'string' && label.trim(), 'Add a description.');
+      check(['Deposit','Bill','Restricted','Possible'].includes(kind), 'Choose a category.');
+      const date = shift(day, kind === 'Deposit' ? delay : 0);
+      const n = cents(amount);
+      check(n > 0, 'Use a positive amount. Choose Bill to subtract.');
+      if (kind === 'Restricted') held += n;
+      else if (kind === 'Possible') possible += n;
+      else points.push({date, label, change: kind === 'Bill' ? -n : n});
+    } catch (e) {
+      throw new Error('Row ' + (i + 1) + ': ' + e.message);
+    }
+  }
+  // A same-day credit might post after a debit. Test that less favorable order.
+  points.sort((a,b) => a.date.localeCompare(b.date) || a.change - b.change);
+  for (const p of points) {
+    end += p.change;
+    p.balance = end;
+    low = Math.min(low, end);
+    if (end < 0 && !first) first = p.date;
+  }
+  return {low, first, end, held, possible, points};
+}
+</script>
